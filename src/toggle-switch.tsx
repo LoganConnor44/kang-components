@@ -14,7 +14,9 @@
  *
  * Fluid animation (a core principle): the thumb slides + slightly scales between
  * the off/on positions via a spring-like cubic-bezier CSS transition, and the
- * track / ripple cross-fade their colors — preserved exactly from ymy.
+ * track / ripple cross-fade their colors — preserved exactly from ymy. Under
+ * `prefers-reduced-motion: reduce` the slide is dropped (the thumb and disc move
+ * at once); the colors still cross-fade.
  *
  * Theming: track / thumb / hover / focus colors read off styled-components'
  * `props.theme.colors.toggle*` tokens (assembled by kang's `buildTheme`), with the
@@ -66,6 +68,9 @@ const RippleEffect = styled.span<{ $checked: boolean }>`
 	transition: background-color 150ms cubic-bezier(0.4, 0, 0.2, 1),
 		left 400ms cubic-bezier(0.34, 1.56, 0.64, 1);
 	pointer-events: none;
+	@media (prefers-reduced-motion: reduce) {
+		transition: background-color 150ms cubic-bezier(0.4, 0, 0.2, 1);
+	}
 `;
 
 const SwitchContainer = styled.label<{ $checked: boolean }>`
@@ -141,6 +146,9 @@ const SwitchThumb = styled.span<{ $checked: boolean }>`
 		transform 400ms cubic-bezier(0.34, 1.56, 0.64, 1),
 		background-color 150ms cubic-bezier(0.4, 0, 0.2, 1);
 	pointer-events: none;
+	@media (prefers-reduced-motion: reduce) {
+		transition: background-color 150ms cubic-bezier(0.4, 0, 0.2, 1);
+	}
 `;
 
 export type ToggleSwitchProps = {

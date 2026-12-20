@@ -58,6 +58,13 @@ For elements whose `transform` is driven elsewhere (e.g. a JS spring), use the
 import { pressPrimaryScale, pressSubtleScale } from 'kang-components';
 ```
 
+Under the system's Reduce Motion setting (`prefers-reduced-motion: reduce`) the
+helpers drop the scale; anything passed as `extraTransition` still applies. The
+same setting stops the `ToggleSwitch` / `ListItem` switch slide and turns
+`Ripple` into a still fade. Spring-driven primitives (`BottomSheet`,
+`AnimatedHeight`, `CircleIconButton`, …) use your app's own `@react-spring/web`:
+set `Globals.assign({ skipAnimation: true })` there to stop them too.
+
 Exports: `pressPrimary`, `pressSubtle`, `pressPrimaryScale`, `pressSubtleScale`,
 plus the constants `BOUNCE_CURVE`, `PRESS_SCALE_PRIMARY`, `PRESS_SCALE_SUBTLE`.
 

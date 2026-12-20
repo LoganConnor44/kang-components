@@ -2,6 +2,21 @@ import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import ToggleSwitch from './toggle-switch.js';
 
+
+// Everything styled-components injected inside reduced-motion media blocks.
+const reducedMotionCss = (): string => {
+	const all = Array.from(document.querySelectorAll('style'))
+		.map((s) => s.textContent ?? '')
+		.join('');
+	const blocks = all.match(/@media \(prefers-reduced-motion:\s*reduce\)\s*\{(?:[^{}]*\{[^{}]*\})*\s*\}/g);
+	return (blocks ?? []).join('\n');
+};
+
+const allCss = (): string =>
+	Array.from(document.querySelectorAll('style'))
+		.map((s) => s.textContent ?? '')
+		.join('');
+
 /**
  * Unit coverage for the ported ToggleSwitch. ymy shipped this component largely
  * untested; this file is the real coverage for the behavior xunzi relies on:
@@ -111,5 +126,18 @@ describe('ToggleSwitch accessibility (#719)', () => {
 		fireEvent.click(cb);
 		// The old ymy code called e.target.blur() here, deleting keyboard focus.
 		expect(cb).toHaveFocus();
+	});
+});
+
+describe('ToggleSwitch reduced motion', () => {
+	it('drops the slide under reduced motion and keeps the motion-allowed rule', () => {
+		render(<ToggleSwitch />);
+		const reduced = reducedMotionCss();
+		expect(reduced.match(/transition:\s*background-color 150ms/g)?.length ?? 0).toBeGreaterThanOrEqual(2);
+		expect(reduced).not.toContain('left 400ms');
+		expect(reduced).not.toContain('transform 400ms');
+		const css = allCss();
+		expect(css).toContain('left 400ms cubic-bezier(0.34, 1.56, 0.64, 1)');
+		expect(css).toContain('transform 400ms cubic-bezier(0.34, 1.56, 0.64, 1)');
 	});
 });

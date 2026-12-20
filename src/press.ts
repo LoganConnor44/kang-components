@@ -27,6 +27,10 @@
  * The *Scale variants animate the CSS `scale` property instead of `transform`,
  * for elements whose `transform` is already controlled elsewhere (e.g. a JS
  * spring).
+ *
+ * Under `prefers-reduced-motion: reduce` every helper drops the pressed scale
+ * (the transform never changes); properties passed as `extraTransition`
+ * (colour, opacity) still apply.
  */
 
 export const BOUNCE_CURVE = 'cubic-bezier(0.34, 1.56, 0.64, 1)';
@@ -45,6 +49,12 @@ const springPress = (scaleValue: number, extraTransition?: string): string => `
 		transform: scale(${scaleValue});
 		${transitionFor('transform', '0.06s', 'ease-out', extraTransition)}
 	}
+
+	@media (prefers-reduced-motion: reduce) {
+		&:active {
+			transform: none;
+		}
+	}
 `;
 
 const springPressScale = (scaleValue: number, extraTransition?: string): string => `
@@ -53,6 +63,12 @@ const springPressScale = (scaleValue: number, extraTransition?: string): string 
 	&:active {
 		scale: ${scaleValue};
 		${transitionFor('scale', '0.06s', 'ease-out', extraTransition)}
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		&:active {
+			scale: none;
+		}
 	}
 `;
 

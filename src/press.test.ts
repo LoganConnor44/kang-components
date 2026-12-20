@@ -49,6 +49,12 @@ describe('transform-based helpers (pressPrimary / pressSubtle)', () => {
 				transform: scale(${PRESS_SCALE_PRIMARY});
 				transition: transform 0.06s ease-out;
 			}
+
+			@media (prefers-reduced-motion: reduce) {
+				&:active {
+					transform: none;
+				}
+			}
 		`));
 	});
 
@@ -94,6 +100,12 @@ describe('scale-property helpers (pressPrimaryScale / pressSubtleScale)', () => 
 				scale: ${PRESS_SCALE_PRIMARY};
 				transition: scale 0.06s ease-out;
 			}
+
+			@media (prefers-reduced-motion: reduce) {
+				&:active {
+					scale: none;
+				}
+			}
 		`));
 		expect(css).not.toContain('transform');
 		expect(css).not.toContain('will-change');
@@ -110,5 +122,79 @@ describe('scale-property helpers (pressPrimaryScale / pressSubtleScale)', () => 
 		const css = squish(pressSubtleScale('opacity 0.2s ease'));
 		expect(css).toContain(`transition: scale 0.3s ${BOUNCE_CURVE}, opacity 0.2s ease`);
 		expect(css).toContain('transition: scale 0.06s ease-out, opacity 0.2s ease');
+	});
+});
+
+describe('reduced motion', () => {
+	const TRANSFORM_MEDIA = '@media (prefers-reduced-motion: reduce) { &:active { transform: none; } }';
+	const SCALE_MEDIA = '@media (prefers-reduced-motion: reduce) { &:active { scale: none; } }';
+
+	const beforeMedia = (css: string): string => squish(css.slice(0, css.indexOf('@media')));
+	const fromMedia = (css: string): string => squish(css.slice(css.indexOf('@media')));
+
+	it('transform helpers end with only the :active transform reset', () => {
+		expect(squish(pressPrimary()).endsWith(TRANSFORM_MEDIA)).toBe(true);
+		expect(squish(pressSubtle()).endsWith(TRANSFORM_MEDIA)).toBe(true);
+	});
+
+	it('scale helpers end with only the :active scale reset and never use transform', () => {
+		expect(squish(pressPrimaryScale()).endsWith(SCALE_MEDIA)).toBe(true);
+		expect(squish(pressSubtleScale()).endsWith(SCALE_MEDIA)).toBe(true);
+		expect(squish(pressPrimaryScale())).not.toContain('transform');
+		expect(squish(pressSubtleScale())).not.toContain('transform');
+	});
+
+	it('the media block never declares a transition (extraTransition keeps working)', () => {
+		const helpers = [pressPrimary, pressSubtle, pressPrimaryScale, pressSubtleScale];
+		for (const helper of helpers) {
+			expect(fromMedia(helper())).not.toContain('transition');
+			expect(fromMedia(helper('background 0.2s ease'))).not.toContain('transition');
+		}
+	});
+
+	it('motion-allowed output is unchanged from 0.9.13', () => {
+		expect(beforeMedia(pressPrimary())).toBe(squish(`
+			transition: transform 0.3s ${BOUNCE_CURVE};
+			will-change: transform;
+
+			&:active {
+				transform: scale(0.95);
+				transition: transform 0.06s ease-out;
+			}
+		`));
+		expect(beforeMedia(pressSubtle())).toBe(squish(`
+			transition: transform 0.3s ${BOUNCE_CURVE};
+			will-change: transform;
+
+			&:active {
+				transform: scale(0.97);
+				transition: transform 0.06s ease-out;
+			}
+		`));
+		expect(beforeMedia(pressPrimaryScale())).toBe(squish(`
+			transition: scale 0.3s ${BOUNCE_CURVE};
+
+			&:active {
+				scale: 0.95;
+				transition: scale 0.06s ease-out;
+			}
+		`));
+		expect(beforeMedia(pressSubtleScale())).toBe(squish(`
+			transition: scale 0.3s ${BOUNCE_CURVE};
+
+			&:active {
+				scale: 0.97;
+				transition: scale 0.06s ease-out;
+			}
+		`));
+		expect(beforeMedia(pressPrimary('background 0.2s ease'))).toBe(squish(`
+			transition: transform 0.3s ${BOUNCE_CURVE}, background 0.2s ease;
+			will-change: transform;
+
+			&:active {
+				transform: scale(0.95);
+				transition: transform 0.06s ease-out, background 0.2s ease;
+			}
+		`));
 	});
 });
