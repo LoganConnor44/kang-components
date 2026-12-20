@@ -110,6 +110,9 @@ export const SwitchRipple = styled.span<{ $checked: boolean }>`
 	transition: background-color 150ms cubic-bezier(0.4, 0, 0.2, 1),
 		left 400ms cubic-bezier(0.34, 1.56, 0.64, 1);
 	pointer-events: none;
+	@media (prefers-reduced-motion: reduce) {
+		transition: background-color 150ms cubic-bezier(0.4, 0, 0.2, 1);
+	}
 `;
 
 /** The toggle's label/container; stops click propagation so the row isn't double-fired. */
@@ -185,4 +188,7 @@ export const SwitchThumb = styled.span<{ $checked: boolean }>`
 		transform 400ms cubic-bezier(0.34, 1.56, 0.64, 1),
 		background-color 150ms cubic-bezier(0.4, 0, 0.2, 1);
 	pointer-events: none;
+	@media (prefers-reduced-motion: reduce) {
+		transition: background-color 150ms cubic-bezier(0.4, 0, 0.2, 1);
+	}
 `;

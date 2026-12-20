@@ -14,6 +14,9 @@
  * domain) and falls back to `rgba(0, 0, 0, 0.1)` when absent — so it works with
  * or without a themed `ThemeProvider`.
  *
+ * Under `prefers-reduced-motion: reduce` the ripple does not grow: it becomes a
+ * still tint over the whole surface that fades out.
+ *
  * `styled-components` is an optional peer dependency, used only by this module;
  * consumers that import only the press / action-sheet string primitives never
  * pull it in.
@@ -43,6 +46,16 @@ export const rippleAnimation = keyframes`
 	}
 `;
 
+/** Reduce Motion: the ripple does not grow; the whole surface tints and fades. */
+const rippleFade = keyframes`
+	0% {
+		opacity: 0.6;
+	}
+	100% {
+		opacity: 0;
+	}
+`;
+
 export const Ripple = styled.span<{ $x: number; $y: number }>`
 	position: absolute;
 	left: ${({ $x }) => $x}px;
@@ -56,6 +69,16 @@ export const Ripple = styled.span<{ $x: number; $y: number }>`
 		(theme as { colors?: { ripple?: string } })?.colors?.ripple ?? 'rgba(0, 0, 0, 0.1)'};
 	pointer-events: none;
 	animation: ${rippleAnimation} 0.4s ease-out forwards;
+
+	@media (prefers-reduced-motion: reduce) {
+		left: 0;
+		top: 0;
+		width: 100%;
+		height: 100%;
+		margin: 0;
+		border-radius: inherit;
+		animation: ${rippleFade} 0.4s ease-out forwards;
+	}
 `;
 
 export function useRipple<T>() {

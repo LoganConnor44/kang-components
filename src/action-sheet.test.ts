@@ -29,6 +29,12 @@ describe('action-sheet style helpers', () => {
 		expect(css).not.toContain('background-color: ');
 	});
 
+	it('actionSheetRow drops the press scale under reduced motion', () => {
+		const css = actionSheetRow();
+		expect(css).toContain('@media (prefers-reduced-motion: reduce)');
+		expect(css).toContain('transform: none');
+	});
+
 	it('actionSheetRow tints the pressed state when an activeBackground is passed', () => {
 		const css = actionSheetRow('#123456');
 		expect(css).toContain('&:active');

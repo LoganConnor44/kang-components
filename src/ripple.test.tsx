@@ -1,7 +1,22 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { renderHook, render, act } from '@testing-library/react';
 import type { MouseEvent } from 'react';
-import { Ripple, useRipple, type RippleState } from './ripple.js';
+import { Ripple, rippleAnimation, useRipple, type RippleState } from './ripple.js';
+
+
+// Everything styled-components injected inside reduced-motion media blocks.
+const reducedMotionCss = (): string => {
+	const all = Array.from(document.querySelectorAll('style'))
+		.map((s) => s.textContent ?? '')
+		.join('');
+	const blocks = all.match(/@media \(prefers-reduced-motion:\s*reduce\)\s*\{(?:[^{}]*\{[^{}]*\})*\s*\}/g);
+	return (blocks ?? []).join('\n');
+};
+
+const allCss = (): string =>
+	Array.from(document.querySelectorAll('style'))
+		.map((s) => s.textContent ?? '')
+		.join('');
 
 /**
  * Direct coverage for the kang ripple primitive (`src/ripple.ts`). It's
@@ -127,6 +142,21 @@ describe('Ripple', () => {
 		expect(span).toBeInTheDocument();
 		// Coords flow into the styled span's inline-ish positioning.
 		expect(span).toHaveStyle({ left: '12px', top: '34px', position: 'absolute' });
+	});
+
+	it('becomes a still fade under reduced motion and keeps the growing ripple', () => {
+		render(<Ripple $x={12} $y={34} />);
+		const reduced = reducedMotionCss();
+		expect(reduced).toMatch(/left:\s*0/);
+		expect(reduced).toMatch(/top:\s*0/);
+		expect(reduced).toMatch(/width:\s*100%/);
+		expect(reduced).toMatch(/height:\s*100%/);
+		const animation = reduced.match(/animation:\s*([^\s;]+)/);
+		expect(animation).not.toBeNull();
+		expect(animation![1]).not.toBe(rippleAnimation.getName());
+		const css = allCss();
+		expect(css).toMatch(/opacity:\s*0\.6/);
+		expect(css).toContain('scale(10)');
 	});
 
 	it('is keyed so each press remounts a fresh animation', () => {
