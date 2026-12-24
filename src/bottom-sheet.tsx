@@ -16,6 +16,14 @@
  * the close actually finishes (an interrupted close — reopened mid-animation —
  * does NOT unmount or fire the callback).
  *
+ * `presentation="popup"` draws the same dialog centred instead of attached to the
+ * bottom edge, at most `maxWidth` wide: no handle and no drag, and a short rise
+ * and fade in place of the slide. The dialog semantics, focus, Escape, Tab trap,
+ * overlay and exit rules are the sheet's. It may change while the sheet is open
+ * (a window crossing a breakpoint): the dialog element, its content and focus
+ * stay, and the entrance does not replay. That change has its own effect;
+ * `presentation` is read from a ref in the open/close effect, never a dep of it.
+ *
  * ⚠️ onExitComplete / onClose stability (the historically fragile part):
  * ymy listed `onExitComplete` in the deps of the effect driving the open/close
  * spring, so a consumer passing a fresh inline callback every render re-ran that
@@ -41,6 +49,7 @@ import {
 	type KeyboardEvent as ReactKeyboardEvent,
 	useRef,
 	useEffect,
+	useContext,
 	useCallback,
 	useState,
 	useId,
@@ -50,7 +59,7 @@ import { useDrag } from '@use-gesture/react';
 // Named import (not the default) so styled-components resolves consistently
 // across bundler and raw ESM/CJS environments — matches the other styled
 // kang primitives (ripple.ts, toggle-switch.tsx).
-import { styled } from 'styled-components';
+import { styled, ThemeContext } from 'styled-components';
 
 export interface BottomSheetProps {
 	/** Whether the sheet is open */
@@ -98,6 +107,17 @@ export interface BottomSheetProps {
 	minHeight?: number;
 	/** Fires with the new clamped height in px while the handle is dragged (`resizable` only) */
 	onHeightChange?: (px: number) => void;
+	/**
+	 * How the sheet is drawn (default: 'sheet'). 'popup' draws the same dialog
+	 * centred in its containing block instead of attached to the bottom edge. It
+	 * has no handle and no drag, so `resizable`, `height`, `minHeight`,
+	 * `onHeightChange`, `velocityThreshold` and `closeThreshold` are ignored, and
+	 * `maxHeight`, when passed, only lowers its `85dvh` cap. It may change while
+	 * the sheet is open. Omitting it renders exactly what 0.9.14 did.
+	 */
+	presentation?: 'sheet' | 'popup';
+	/** The pop-up's widest, in px (`popup` only; default: 520). */
+	maxWidth?: number;
 }
 
 type SheetTheme = {
@@ -147,6 +167,10 @@ const SheetBody = styled.div`
 	padding: 0 ${({ theme }) => spacing(theme).appStandardPadding ?? '16px'};
 `;
 
+// The dialog element in both presentations: one component type, so changing
+// `presentation` never remounts it. Only a pop-up gives it an animated value.
+const AnimatedSheetContent = animated(SheetContent);
+
 const VisuallyHidden = styled.span`
 	position: absolute;
 	width: 1px;
@@ -158,6 +182,9 @@ const VisuallyHidden = styled.span`
 	white-space: nowrap;
 	border: 0;
 `;
+
+// How far below its resting place a pop-up starts and ends, in px.
+const POPUP_OFFSET = 8;
 
 // Rubber-band damping function (from Vaul)
 function dampenValue(v: number): number {
@@ -182,7 +209,7 @@ export function BottomSheet({
 	onClose,
 	children,
 	title = 'Bottom Sheet',
-	maxHeight = 300,
+	maxHeight: maxHeightProp,
 	velocityThreshold = 0.4,
 	closeThreshold = 0.25,
 	onExitComplete,
@@ -191,7 +218,15 @@ export function BottomSheet({
 	height,
 	minHeight = 120,
 	onHeightChange,
+	presentation = 'sheet',
+	maxWidth = 520,
 }: BottomSheetProps): ReactElement {
+	// A pop-up is capped by maxHeight only when the consumer passed one.
+	const maxHeight = maxHeightProp ?? 300;
+	const popup = presentation === 'popup';
+	const popupRef = useRef(popup);
+	popupRef.current = popup;
+	const theme = useContext(ThemeContext);
 	const modalRef = useRef<HTMLDivElement>(null);
 	const [shouldRender, setShouldRender] = useState(isOpen);
 	// Mirror of shouldRender for the effect to read the latest value without
@@ -220,16 +255,19 @@ export function BottomSheet({
 	const dragStartHeight = useRef(0);
 
 	const [spring, api] = useSpring(() => ({
-		y: maxHeight,
+		y: popup ? POPUP_OFFSET : maxHeight,
 		opacity: 0,
 		config: { tension: 300, friction: 30 },
 	}));
 
 	// Handle open/close. Deps are intentionally ONLY [isOpen, api, maxHeight]:
-	// the callbacks are read from refs so their identity can't re-run this effect.
+	// the callbacks are read from refs so their identity can't re-run this effect,
+	// and so is the presentation, whose change must not replay an open or a close.
 	useEffect(() => {
+		const closedY = () =>
+			popupRef.current ? POPUP_OFFSET : modalRef.current?.offsetHeight || maxHeight;
 		if (isOpen) {
-			const openDistance = modalRef.current?.offsetHeight || maxHeight;
+			const openDistance = closedY();
 			// Only hard-snap to the closed position when opening from fully
 			// closed. When reopening mid-close (a sheet swap), reverse from the
 			// current position instead of jumping to the bottom.
@@ -239,7 +277,7 @@ export function BottomSheet({
 			setShouldRender(true);
 			api.start({ y: 0, opacity: 1 });
 		} else {
-			const closeDistance = modalRef.current?.offsetHeight || maxHeight;
+			const closeDistance = closedY();
 			api.start({
 				y: closeDistance,
 				opacity: 0,
@@ -257,6 +295,19 @@ export function BottomSheet({
 			});
 		}
 	}, [isOpen, api, maxHeight]);
+
+	// A presentation change while open: put the spring at rest, dropping whatever
+	// entrance or drag was under way in the old one. Not when this same render
+	// opens the sheet (nothing is mounted yet, so the entrance above is right),
+	// and not while closing (that close finishes and unmounts as usual).
+	const drawnAsPopup = useRef(popup);
+	useEffect(() => {
+		if (drawnAsPopup.current === popup) return;
+		drawnAsPopup.current = popup;
+		if (isOpen && shouldRenderRef.current) {
+			api.set({ y: 0, opacity: 1 });
+		}
+	}, [popup, isOpen, api]);
 
 	const handleClose = useCallback(() => {
 		onCloseRef.current();
@@ -399,10 +450,28 @@ export function BottomSheet({
 		return <></>;
 	}
 
+	// Pop-up: a capped flex column whose body scrolls, with every corner rounded.
 	// Resizable: a fixed-height flex column whose body scrolls, capped at
-	// maxHeight instead of 85dvh. Not resizable: no inline styles at all, so the
+	// maxHeight instead of 85dvh. Neither: no inline styles at all, so the
 	// panel renders exactly as before.
-	const panelStyle = resizable
+	const panelStyle = popup
+		? {
+				pointerEvents: 'auto' as const,
+				display: 'flex',
+				flexDirection: 'column' as const,
+				// border-box: the height caps include the padding.
+				boxSizing: 'border-box' as const,
+				width: '100%',
+				maxWidth: `${maxWidth}px`,
+				maxHeight: maxHeightProp === undefined ? '85dvh' : `min(85dvh, ${maxHeightProp}px)`,
+				paddingTop: '16px',
+				paddingBottom: '16px',
+				// The top corners are already rounded by SheetContent.
+				borderBottomLeftRadius: `${styling(theme).borderRadiusPixel ?? 24}px`,
+				borderBottomRightRadius: `${styling(theme).borderRadiusPixel ?? 24}px`,
+				opacity: spring.opacity,
+			}
+		: resizable
 		? {
 				display: 'flex',
 				flexDirection: 'column' as const,
@@ -412,7 +481,21 @@ export function BottomSheet({
 				height: panelHeight === undefined ? undefined : `${panelHeight}px`,
 			}
 		: undefined;
-	const bodyStyle = resizable ? { flex: '1 1 auto', minHeight: 0, overflowY: 'auto' as const } : undefined;
+	const bodyStyle =
+		popup || resizable ? { flex: '1 1 auto', minHeight: 0, overflowY: 'auto' as const } : undefined;
+	// The pop-up's wrapper covers the viewport to centre the dialog, so it must let
+	// a click beside the dialog through to the overlay (or, non-modal, the page).
+	const wrapperPlacement = popup
+		? {
+				inset: 0,
+				display: 'flex',
+				alignItems: 'center',
+				justifyContent: 'center',
+				padding: '24px',
+				boxSizing: 'border-box' as const,
+				pointerEvents: 'none' as const,
+			}
+		: { bottom: 0, left: 0, right: 0 };
 
 	return (
 		<>
@@ -436,14 +519,12 @@ export function BottomSheet({
 			<animated.div
 				style={{
 					position: 'fixed',
-					bottom: 0,
-					left: 0,
-					right: 0,
+					...wrapperPlacement,
 					zIndex: 50,
 					transform: spring.y.to((y: number) => `translateY(${y}px)`),
 				}}
 			>
-				<SheetContent
+				<AnimatedSheetContent
 					ref={modalRef}
 					role="dialog"
 					aria-modal={modal ? 'true' : undefined}
@@ -453,18 +534,20 @@ export function BottomSheet({
 					style={panelStyle}
 				>
 					<VisuallyHidden id={titleId}>{title}</VisuallyHidden>
-					<div
-						{...bind()}
-						style={{
-							touchAction: 'none',
-							cursor: 'grab',
-							padding: '8px 0',
-						}}
-					>
-						<SheetHandle />
-					</div>
+					{!popup && (
+						<div
+							{...bind()}
+							style={{
+								touchAction: 'none',
+								cursor: 'grab',
+								padding: '8px 0',
+							}}
+						>
+							<SheetHandle />
+						</div>
+					)}
 					<SheetBody style={bodyStyle}>{children}</SheetBody>
-				</SheetContent>
+				</AnimatedSheetContent>
 			</animated.div>
 		</>
 	);
