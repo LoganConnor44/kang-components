@@ -136,6 +136,23 @@ const [h, setH] = useState(() => vh * 0.75);
 </BottomSheet>
 ```
 
+Pass `presentation="popup"` to draw the same dialog as a centred pop-up, for
+example on a tablet or laptop: at most `maxWidth` px wide (default 520) and
+`85dvh` tall (or `maxHeight`, when passed and smaller), with a scrolling body and
+a short rise and fade instead of the slide. It has no handle and no drag, so
+`resizable`, `height`, `minHeight`, `onHeightChange`, `velocityThreshold` and
+`closeThreshold` are ignored. Everything else, `modal={false}` included, works as
+it does for the sheet. The presentation may change while it is open: it does not
+close or replay its entrance, and its content and focus stay. Choosing it is up
+to you:
+
+```tsx
+<BottomSheet isOpen={open} onClose={close} title="Settings"
+	presentation={isWide ? 'popup' : 'sheet'} maxWidth={560}>
+	…
+</BottomSheet>
+```
+
 ## Build
 
 ```bash

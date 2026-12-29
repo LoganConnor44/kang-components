@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeAll, afterAll, beforeEach } from 'vitest';
 import { useState } from 'react';
-import { render, screen, fireEvent, act } from '@testing-library/react';
+import { render, screen, fireEvent, act, waitFor } from '@testing-library/react';
 import { Globals, Controller } from '@react-spring/web';
 import { BottomSheet } from './bottom-sheet.js';
 
@@ -509,5 +509,464 @@ describe('BottomSheet resizable (#196)', () => {
 		dragHandle(-150);
 		expect(onHeightChange).toHaveBeenLastCalledWith(250 - TAP);
 		expect(screen.getByRole('dialog').style.height).toBe(`${250 - TAP}px`);
+	});
+});
+
+/**
+ * Pop-up presentation (#47). `presentation="popup"` draws the same dialog centred
+ * instead of attached to the bottom edge: no handle, no drag, a short rise and
+ * fade instead of the slide. Everything that makes it a dialog is the sheet's.
+ */
+describe('BottomSheet presentation (#47)', () => {
+	const getDialog = () => screen.getByRole('dialog');
+	// The fixed, animated element the dialog sits in.
+	const getWrapper = () => getDialog().parentElement as HTMLElement;
+	const getBody = () => getDialog().lastElementChild as HTMLElement;
+	const getHandle = () =>
+		Array.from(document.querySelectorAll<HTMLElement>('div')).find((d) => d.style.cursor === 'grab');
+	const settle = () =>
+		act(async () => {
+			await flush();
+		});
+	const wait = (ms: number) =>
+		act(async () => {
+			await new Promise((r) => setTimeout(r, ms));
+		});
+	/** Run with the spring really animating, not resolved at once. */
+	const withMotion = async (run: () => Promise<void>) => {
+		Globals.assign({ skipAnimation: false });
+		try {
+			await run();
+		} finally {
+			Globals.assign({ skipAnimation: true });
+		}
+	};
+	const yOf = (el: HTMLElement) => Number(/translateY\((-?[\d.e-]+)px\)/.exec(el.style.transform)?.[1]);
+
+	const touchDrag = (target: HTMLElement, dy: number) => {
+		const touch = (y: number) => [{ identifier: 1, clientX: 100, clientY: y, target }];
+		fireEvent.touchStart(target, { touches: touch(300), changedTouches: touch(300), targetTouches: touch(300) });
+		for (let step = 1; step <= 4; step++) {
+			const y = 300 + (dy * step) / 4;
+			fireEvent.touchMove(target, { touches: touch(y), changedTouches: touch(y), targetTouches: touch(y) });
+		}
+		const end = 300 + dy;
+		fireEvent.touchEnd(target, { touches: [], changedTouches: touch(end), targetTouches: [] });
+	};
+
+	describe('sheet (the default)', () => {
+		// useId mints a new title id per mount.
+		const markup = (el: HTMLElement) => el.innerHTML.replace(/:r\w+:/g, ':id:');
+
+		it('renders the same markup whether omitted or "sheet"', async () => {
+			const omitted = render(
+				<BottomSheet isOpen onClose={() => {}} title="Same">
+					<p>content</p>
+				</BottomSheet>
+			);
+			await settle();
+			const expected = markup(omitted.container);
+			omitted.unmount();
+			const explicit = render(
+				<BottomSheet isOpen onClose={() => {}} title="Same" presentation="sheet" maxWidth={400}>
+					<p>content</p>
+				</BottomSheet>
+			);
+			await settle();
+			expect(markup(explicit.container)).toBe(expected);
+		});
+
+		it('stays attached to the bottom edge, with its handle and no inline panel styles', async () => {
+			render(
+				<BottomSheet isOpen onClose={() => {}}>
+					<p>content</p>
+				</BottomSheet>
+			);
+			await settle();
+			expect(getWrapper().getAttribute('style')).toBe(
+				'position: fixed; bottom: 0px; left: 0px; right: 0px; z-index: 50; transform: translateY(0px);'
+			);
+			expect(getDialog().getAttribute('style')).toBeNull();
+			expect(getBody().getAttribute('style')).toBeNull();
+			expect(getHandle()).toBeDefined();
+		});
+	});
+
+	describe('popup', () => {
+		it('centres the dialog in a fixed, click-through wrapper', () => {
+			render(
+				<BottomSheet isOpen onClose={() => {}} presentation="popup">
+					<p>content</p>
+				</BottomSheet>
+			);
+			const { style } = getWrapper();
+			expect(style.position).toBe('fixed');
+			expect(style.getPropertyValue('inset')).toMatch(/^0(px)?$/);
+			expect(style.display).toBe('flex');
+			expect(style.alignItems).toBe('center');
+			expect(style.justifyContent).toBe('center');
+			expect(style.padding).toBe('24px');
+			expect(style.boxSizing).toBe('border-box');
+			expect(style.pointerEvents).toBe('none');
+			expect(style.zIndex).toBe('50');
+			expect(getDialog().style.pointerEvents).toBe('auto');
+		});
+
+		it('renders no handle, pads the top instead, and rounds all four corners', () => {
+			render(
+				<BottomSheet isOpen onClose={() => {}} presentation="popup">
+					<p>content</p>
+				</BottomSheet>
+			);
+			expect(getHandle()).toBeUndefined();
+			// Only the hidden title and the body.
+			expect(getDialog().children).toHaveLength(2);
+			expect(getDialog().style.paddingTop).toBe('16px');
+			expect(getDialog().style.paddingBottom).toBe('16px');
+			const corners = getComputedStyle(getDialog());
+			expect(corners.borderTopLeftRadius).toBe('24px');
+			expect(corners.borderTopRightRadius).toBe('24px');
+			expect(corners.borderBottomLeftRadius).toBe('24px');
+			expect(corners.borderBottomRightRadius).toBe('24px');
+		});
+
+		it('is at most 520px wide by default, or `maxWidth`', () => {
+			const { rerender } = render(
+				<BottomSheet isOpen onClose={() => {}} presentation="popup">
+					<p>content</p>
+				</BottomSheet>
+			);
+			expect(getDialog().style.width).toBe('100%');
+			expect(getDialog().style.maxWidth).toBe('520px');
+			rerender(
+				<BottomSheet isOpen onClose={() => {}} presentation="popup" maxWidth={720}>
+					<p>content</p>
+				</BottomSheet>
+			);
+			expect(getDialog().style.maxWidth).toBe('720px');
+		});
+
+		it('is capped at 85dvh, and at `maxHeight` too when that is passed; the body scrolls', () => {
+			const { rerender } = render(
+				<BottomSheet isOpen onClose={() => {}} presentation="popup">
+					<p>content</p>
+				</BottomSheet>
+			);
+			expect(getDialog().style.maxHeight).toBe('85dvh');
+			rerender(
+				<BottomSheet isOpen onClose={() => {}} presentation="popup" maxHeight={600}>
+					<p>content</p>
+				</BottomSheet>
+			);
+			expect(getDialog().style.maxHeight).toBe('min(85dvh, 600px)');
+			expect(getDialog().style.display).toBe('flex');
+			expect(getDialog().style.flexDirection).toBe('column');
+			expect(getBody().style.flex).toBe('1 1 auto');
+			expect(getBody().style.minHeight).toMatch(/^0(px)?$/);
+			expect(getBody().style.overflowY).toBe('auto');
+		});
+
+		it('modal: one overlay behind it, whose click closes once', () => {
+			const onClose = vi.fn();
+			render(
+				<BottomSheet isOpen onClose={onClose} presentation="popup">
+					<p>content</p>
+				</BottomSheet>
+			);
+			const overlays = Array.from(document.querySelectorAll('div')).filter((d) => d.style.zIndex === '49');
+			expect(overlays).toHaveLength(1);
+			fireEvent.click(overlays[0]);
+			expect(onClose).toHaveBeenCalledTimes(1);
+		});
+
+		it('modal: is a labelled modal dialog that traps Tab', () => {
+			render(
+				<BottomSheet isOpen onClose={() => {}} title="Settings" presentation="popup">
+					<button>A</button>
+					<button>B</button>
+				</BottomSheet>
+			);
+			const dialog = getDialog();
+			expect(dialog).toHaveAttribute('aria-modal', 'true');
+			expect(dialog).toHaveAttribute('tabindex', '-1');
+			expect(dialog).toHaveAccessibleName('Settings');
+			const [a, b] = screen.getAllByRole('button');
+			b.focus();
+			fireEvent.keyDown(b, { key: 'Tab' });
+			expect(a).toHaveFocus();
+			fireEvent.keyDown(a, { key: 'Tab', shiftKey: true });
+			expect(b).toHaveFocus();
+		});
+
+		it('modal={false}: no overlay, no aria-modal, and Tab is not trapped', () => {
+			render(
+				<BottomSheet isOpen onClose={() => {}} title="X" presentation="popup" modal={false}>
+					<button>A</button>
+					<button>B</button>
+				</BottomSheet>
+			);
+			expect(getOverlay()).toBeUndefined();
+			expect(getDialog()).not.toHaveAttribute('aria-modal');
+			const [, b] = screen.getAllByRole('button');
+			b.focus();
+			// fireEvent returns false when the handler called preventDefault.
+			expect(fireEvent.keyDown(b, { key: 'Tab' })).toBe(true);
+			expect(b).toHaveFocus();
+		});
+
+		it('ignores `resizable` and `height`, and a drag on its top does nothing', async () => {
+			const onClose = vi.fn();
+			const onHeightChange = vi.fn();
+			render(
+				<BottomSheet
+					isOpen
+					onClose={onClose}
+					title="X"
+					presentation="popup"
+					resizable
+					height={400}
+					minHeight={200}
+					maxHeight={600}
+					onHeightChange={onHeightChange}
+				>
+					<p>content</p>
+				</BottomSheet>
+			);
+			await settle();
+			expect(getDialog().style.height).toBe('');
+			expect(getDialog().style.maxHeight).toBe('min(85dvh, 600px)');
+			for (const target of [getDialog(), getDialog().firstElementChild as HTMLElement]) {
+				touchDrag(target, 250);
+				touchDrag(target, -100);
+			}
+			expect(onHeightChange).not.toHaveBeenCalled();
+			expect(onClose).not.toHaveBeenCalled();
+			expect(yOf(getWrapper())).toBe(0);
+		});
+
+		it('fades and rises 8px in, and does the reverse out before unmounting', async () => {
+			await withMotion(async () => {
+				const onExitComplete = vi.fn();
+				const sheet = (isOpen: boolean) => (
+					<BottomSheet isOpen={isOpen} onClose={() => {}} onExitComplete={onExitComplete} presentation="popup">
+						<p>content</p>
+					</BottomSheet>
+				);
+				const { rerender } = render(sheet(true));
+				expect(yOf(getWrapper())).toBe(8);
+				expect(getDialog().style.opacity).toBe('0');
+				await waitFor(() => expect(getDialog().style.opacity).toBe('1'), { timeout: 3000 });
+				await waitFor(() => expect(yOf(getWrapper())).toBe(0), { timeout: 3000 });
+
+				rerender(sheet(false));
+				await wait(80);
+				// Part-way: still mounted, fading, and never further than 8px away.
+				expect(Number(getDialog().style.opacity)).toBeLessThan(1);
+				expect(yOf(getWrapper())).toBeGreaterThan(0);
+				expect(yOf(getWrapper())).toBeLessThan(9);
+				expect(onExitComplete).not.toHaveBeenCalled();
+
+				await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull(), { timeout: 3000 });
+				expect(onExitComplete).toHaveBeenCalledTimes(1);
+			});
+		});
+	});
+
+	describe.each(['sheet', 'popup'] as const)('either way: %s', (presentation) => {
+		it('takes focus on open, closes on Escape, and returns focus to the opener', async () => {
+			const onClose = vi.fn();
+			const ui = (isOpen: boolean) => (
+				<>
+					<button>opener</button>
+					<BottomSheet isOpen={isOpen} onClose={onClose} presentation={presentation}>
+						<p>content</p>
+					</BottomSheet>
+				</>
+			);
+			const { rerender } = render(ui(false));
+			const opener = screen.getByRole('button', { name: 'opener' });
+			opener.focus();
+			rerender(ui(true));
+			await settle();
+			expect(getDialog()).toHaveFocus();
+			fireEvent.keyDown(getDialog(), { key: 'Escape' });
+			expect(onClose).toHaveBeenCalledTimes(1);
+			rerender(ui(false));
+			await settle();
+			expect(opener).toHaveFocus();
+		});
+
+		it('opens and closes at once under skipAnimation, firing onExitComplete once', async () => {
+			const onExitComplete = vi.fn();
+			const ui = (isOpen: boolean) => (
+				<BottomSheet isOpen={isOpen} onClose={() => {}} onExitComplete={onExitComplete} presentation={presentation}>
+					<p>content</p>
+				</BottomSheet>
+			);
+			const { rerender } = render(ui(true));
+			await settle();
+			expect(yOf(getWrapper())).toBe(0);
+			expect(getOverlay().style.opacity).toBe('1');
+			rerender(ui(false));
+			await settle();
+			expect(screen.queryByRole('dialog')).toBeNull();
+			expect(onExitComplete).toHaveBeenCalledTimes(1);
+		});
+
+		it('does not unmount or fire onExitComplete after an interrupted close', async () => {
+			await withMotion(async () => {
+				const onExitComplete = vi.fn();
+				const ui = (isOpen: boolean) => (
+					<BottomSheet isOpen={isOpen} onClose={() => {}} onExitComplete={onExitComplete} presentation={presentation}>
+						<p>content</p>
+					</BottomSheet>
+				);
+				const { rerender } = render(ui(true));
+				await waitFor(() => expect(getOverlay().style.opacity).toBe('1'), { timeout: 3000 });
+				const dialog = getDialog();
+				rerender(ui(false));
+				await wait(60);
+				expect(Number(getOverlay().style.opacity)).toBeLessThan(1);
+				rerender(ui(true));
+				await wait(1500);
+				expect(getDialog()).toBe(dialog);
+				expect(yOf(getWrapper())).toBe(0);
+				expect(onExitComplete).not.toHaveBeenCalled();
+			});
+		});
+
+		it('does not re-kick the spring when callback identities change', () => {
+			const startSpy = vi.spyOn(Controller.prototype, 'start');
+			try {
+				const ui = () => (
+					<BottomSheet isOpen onClose={() => {}} onExitComplete={() => {}} presentation={presentation}>
+						<p>content</p>
+					</BottomSheet>
+				);
+				const { rerender } = render(ui());
+				const kicks = startSpy.mock.calls.length;
+				expect(kicks).toBeGreaterThan(0);
+				for (let i = 0; i < 8; i++) rerender(ui());
+				expect(startSpy.mock.calls.length).toBe(kicks);
+			} finally {
+				startSpy.mockRestore();
+			}
+		});
+	});
+
+	describe('changing while open', () => {
+		const onClose = vi.fn();
+		const onExitComplete = vi.fn();
+		const ui = (presentation: 'sheet' | 'popup', isOpen = true) => (
+			<BottomSheet
+				isOpen={isOpen}
+				onClose={onClose}
+				onExitComplete={onExitComplete}
+				presentation={presentation}
+				resizable
+				height={400}
+				maxHeight={600}
+			>
+				<input aria-label="field" />
+			</BottomSheet>
+		);
+		beforeEach(() => {
+			onClose.mockClear();
+			onExitComplete.mockClear();
+		});
+
+		it('keeps the dialog, its content and focus, and replays nothing', async () => {
+			await withMotion(async () => {
+				const { rerender } = render(ui('sheet'));
+				await waitFor(() => expect(getOverlay().style.opacity).toBe('1'), { timeout: 3000 });
+				await waitFor(() => expect(yOf(getWrapper())).toBe(0), { timeout: 3000 });
+				const dialog = getDialog();
+				const overlay = getOverlay();
+				const field = screen.getByLabelText('field');
+				field.focus();
+				const startSpy = vi.spyOn(Controller.prototype, 'start');
+				try {
+					for (const next of ['popup', 'sheet', 'popup', 'sheet'] as const) {
+						rerender(ui(next));
+						for (const pause of [0, 40]) {
+							await wait(pause);
+							expect(yOf(getWrapper())).toBe(0);
+							expect(getOverlay().style.opacity).toBe('1');
+						}
+						expect(getDialog()).toBe(dialog);
+						expect(getOverlay()).toBe(overlay);
+						expect(screen.getByLabelText('field')).toBe(field);
+						expect(document.activeElement).toBe(field);
+						// The controlled height is the sheet's alone, and comes back with it.
+						expect(dialog.style.height).toBe(next === 'sheet' ? '400px' : '');
+						expect(dialog.style.opacity).toBe(next === 'sheet' ? '' : '1');
+						expect(getWrapper().style.display).toBe(next === 'sheet' ? '' : 'flex');
+						expect(getHandle() === undefined).toBe(next === 'popup');
+					}
+					expect(startSpy).not.toHaveBeenCalled();
+				} finally {
+					startSpy.mockRestore();
+				}
+				expect(onClose).not.toHaveBeenCalled();
+				expect(onExitComplete).not.toHaveBeenCalled();
+			});
+		});
+
+		it('lands at rest when it changes part-way through the entrance', async () => {
+			await withMotion(async () => {
+				const { rerender } = render(ui('sheet'));
+				await wait(60);
+				expect(yOf(getWrapper())).toBeGreaterThan(0);
+				rerender(ui('popup'));
+				await wait(40);
+				expect(yOf(getWrapper())).toBe(0);
+				expect(getDialog().style.opacity).toBe('1');
+				expect(onExitComplete).not.toHaveBeenCalled();
+			});
+		});
+
+		it('drops a drag under way, and the handle drags again when the sheet returns', async () => {
+			const { rerender } = render(ui('sheet'));
+			await settle();
+			const handle = getHandle() as HTMLElement;
+			const touch = (y: number) => [{ identifier: 1, clientX: 100, clientY: y, target: handle }];
+			for (const [type, y] of [['touchStart', 300], ['touchMove', 450], ['touchMove', 640]] as const) {
+				fireEvent[type](handle, { touches: touch(y), changedTouches: touch(y), targetTouches: touch(y) });
+			}
+			await settle();
+			expect(yOf(getWrapper())).toBeGreaterThan(0);
+			rerender(ui('popup'));
+			await settle();
+			expect(yOf(getWrapper())).toBe(0);
+			expect(getDialog().style.opacity).toBe('1');
+			expect(onClose).not.toHaveBeenCalled();
+			rerender(ui('sheet'));
+			await settle();
+			touchDrag(getHandle() as HTMLElement, 390);
+			expect(onClose).toHaveBeenCalledTimes(1);
+		});
+
+		it('still plays the entrance when it changes in the render that opens it', async () => {
+			await withMotion(async () => {
+				const { rerender } = render(ui('sheet', false));
+				await wait(40);
+				rerender(ui('popup'));
+				expect(yOf(getWrapper())).toBeGreaterThan(0);
+				expect(Number(getDialog().style.opacity)).toBeLessThan(1);
+				await waitFor(() => expect(getDialog().style.opacity).toBe('1'), { timeout: 3000 });
+			});
+		});
+
+		it('lets a close already under way finish, once', async () => {
+			await withMotion(async () => {
+				const { rerender } = render(ui('sheet'));
+				await waitFor(() => expect(getOverlay().style.opacity).toBe('1'), { timeout: 3000 });
+				rerender(ui('sheet', false));
+				await wait(40);
+				rerender(ui('popup', false));
+				await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull(), { timeout: 3000 });
+				expect(onExitComplete).toHaveBeenCalledTimes(1);
+			});
+		});
 	});
 });

@@ -141,3 +141,70 @@ describe('BottomSheet + ThemeProvider(buildTheme)', () => {
 		expect(screen.getByText('content-first')).toBeInTheDocument();
 	});
 });
+
+/**
+ * Pop-up presentation (#47) as a consumer uses it: one call site that picks the
+ * presentation from the window's width, with a theme and an owned height.
+ */
+describe('BottomSheet presentation chosen by the consumer (#47)', () => {
+	function Responsive({ wide, onExitComplete }: { wide: boolean; onExitComplete: () => void }) {
+		const [isOpen, setIsOpen] = useState(false);
+		return (
+			<ThemeProvider theme={buildTheme('light')}>
+				<button onClick={() => setIsOpen(true)}>open</button>
+				<BottomSheet
+					isOpen={isOpen}
+					onClose={() => setIsOpen(false)}
+					onExitComplete={onExitComplete}
+					title="Settings"
+					presentation={wide ? 'popup' : 'sheet'}
+				>
+					<input aria-label="name" />
+				</BottomSheet>
+			</ThemeProvider>
+		);
+	}
+	const settle = () =>
+		act(async () => {
+			await flush();
+		});
+
+	it('rounds all four corners of the pop-up with the theme radius', async () => {
+		render(<Responsive wide onExitComplete={() => {}} />);
+		fireEvent.click(screen.getByText('open'));
+		await settle();
+		const styles = getComputedStyle(getPanel('Settings'));
+		expect(styles.borderTopLeftRadius).toBe('32px');
+		expect(styles.borderTopRightRadius).toBe('32px');
+		expect(styles.borderBottomLeftRadius).toBe('32px');
+		expect(styles.borderBottomRightRadius).toBe('32px');
+	});
+
+	it('opens as a sheet, crosses the breakpoint with text typed, and closes as a pop-up', async () => {
+		const onExitComplete = vi.fn();
+		const { rerender } = render(<Responsive wide={false} onExitComplete={onExitComplete} />);
+		await settle();
+		onExitComplete.mockClear(); // mounting closed settles the closed pose once
+		const opener = screen.getByText('open');
+		opener.focus();
+		fireEvent.click(opener);
+		await settle();
+		const panel = getPanel('Settings');
+		const input = screen.getByLabelText<HTMLInputElement>('name');
+		input.focus();
+		fireEvent.change(input, { target: { value: 'half a word' } });
+
+		rerender(<Responsive wide onExitComplete={onExitComplete} />);
+		await settle();
+		expect(getPanel('Settings')).toBe(panel);
+		expect(screen.getByLabelText<HTMLInputElement>('name').value).toBe('half a word');
+		expect(input).toHaveFocus();
+		expect(onExitComplete).not.toHaveBeenCalled();
+
+		fireEvent.keyDown(input, { key: 'Escape' });
+		await settle();
+		expect(screen.queryByLabelText('name')).not.toBeInTheDocument();
+		expect(opener).toHaveFocus();
+		expect(onExitComplete).toHaveBeenCalledTimes(1);
+	});
+});
